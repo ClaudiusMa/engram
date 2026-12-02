@@ -17,7 +17,7 @@
   "scripts": {
     "help": "node bin/personal-knowledge-base.mjs --help",
     "graph": "node bin/personal-knowledge-base.mjs graph",
-    "test": "node --test bin/personal-knowledge-base.test.mjs schema/workflows/session-learning.test.mjs",
+    "test": "node --test bin/personal-knowledge-base.test.mjs bin/engram-context.test.mjs bin/engram-context-eval.test.mjs bin/engram-graph-live.test.mjs bin/engram-addons.test.mjs schema/workflows/session-learning.test.mjs bin/co-thinking-box/page.test.mjs bin/co-thinking-box/store.test.mjs bin/co-thinking-box/proofread.test.mjs bin/co-thinking-box/sensitive.test.mjs bin/co-thinking-box/keep.test.mjs bin/co-thinking-box/git.test.mjs",
     "test:sharing": "node --test bin/sharing/*.test.mjs",
     "sharing:demo": "node bin/engram-sharing.mjs serve --demo"
   },

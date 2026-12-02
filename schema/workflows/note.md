@@ -20,6 +20,6 @@ For filing user-authored content (meeting notes, reading reactions, journals, sc
 5. **Link to existing pages.** Identify entities, concepts, sources named in the note. Use `[[wikilinks]]` inline and in `related:`. Apply the same page creation thresholds as Ingest — do not auto-create new entity pages from a single mention in a single note.
 6. **Update `index.md`** under a separate `## Notes` table (alongside `## Sources`).
 7. **Append `log.md`** with a one-line entry: `## [YYYY-MM-DD] note | <Title>`.
-8. No discussion phase. No `## My take` section. **The take-protection rule (Core Rules) applies to the entire body** — fix typos/grammar and lightly rephrase, but never add ideas or alter meaning.
+8. No discussion phase. No `## My take` section. **The take-protection rule (Core Rules) applies to the entire body** — a proofread only (spelling, grammar and punctuation), but never add ideas or alter meaning.
 
 Notes are equal-weight with sources during retrieval. The Query Workflow does not deprioritize them. The difference between source and note is **provenance**, not **importance**.

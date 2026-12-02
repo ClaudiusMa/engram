@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
-import { preparePackage, validatePackage, digest, MAX_FILE_BYTES } from './package.mjs';
+import { preparePackage, validatePackage, digest, noSymlinks, MAX_FILE_BYTES } from './package.mjs';
 import { createSharingServer, LIFETIME } from './server.mjs';
 import { importSelection, fetchPackage } from './import.mjs';
 import { renderShareHtml, exportFilename, PACKAGE_FILENAME } from './export.mjs';
@@ -534,6 +534,10 @@ test('export command writes an owner-only file under the private state directory
   assert.equal(defaultExportPath('Synthetic Evidence', stateDir, home), path.join(home, 'Desktop', 'Synthetic Evidence.html'), 'the file lands on the Desktop by default, where the person can see it');
   assert.equal(defaultExportPath('Synthetic Evidence', stateDir, path.join(item.directory, 'nohome')), path.join(stateDir, 'export', 'Synthetic Evidence.html'), 'without a Desktop it stays in the private export folder'); assert.equal((await fs.stat(out)).mode & 0o777, 0o600); assert.match(await fs.readFile(out, 'utf8'), /id="engram-share"/);
   assert.match(run.stdout, /no link, server or email is needed/);
+  const linked = path.join(item.directory, 'linkedhome'); await fs.mkdir(path.join(item.directory, 'realdesktop')); await fs.mkdir(linked); await fs.symlink(path.join(item.directory, 'realdesktop'), path.join(linked, 'Desktop'));
+  const fallback = defaultExportPath('Synthetic Evidence', stateDir, linked);
+  assert.equal(fallback, path.join(stateDir, 'export', 'Synthetic Evidence.html'), 'a linked Desktop keeps the private export folder');
+  await noSymlinks(fallback, { allowMissing: true });
 });
 
 test('recipient page: masthead, brief, source link, one call to action', async () => {

@@ -15,6 +15,9 @@ Check for:
 - contradictions between takes and positions
 - repeated concepts without concept pages
 - takes ready for promotion
+- proposed takes awaiting confirmation (`Proposed take (unconfirmed` bullets in `## Source notes`)
+- positions holding a proposed stance awaiting confirmation (`Proposed stance (unconfirmed` bullets)
+- positions whose current view is older than a newer take or note on the same ground
 - inconsistent frontmatter
 - filename or link drift
 - only when the [human-skill intent gate](human-skill.md) passes: human-skill pages missing from their private registry, registry rows whose `Applies when` / `Not for` boundary has drifted, and human-skill pages that violate their closed section contract

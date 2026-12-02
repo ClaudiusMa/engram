@@ -2,6 +2,11 @@
 
 This is the private content catalog for the wiki. Read it before ingesting sources or answering queries.
 
+## Positions
+
+| Page | Current claim | Since | Status |
+| --- | --- | --- | --- |
+
 ## Sources
 
 | Page | Type | Date | Summary |
@@ -24,11 +29,6 @@ Human skills are routed through `human-skills/index.md`. Do not scan that regist
 ## Concepts
 
 | Page | Summary | Source count |
-| --- | --- | --- |
-
-## Positions
-
-| Page | Claim | Status |
 | --- | --- | --- |
 
 ## Questions

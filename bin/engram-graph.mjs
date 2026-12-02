@@ -1,13 +1,25 @@
 // Knowledge graph for an Engram workspace.
-// Each open rescans wiki/main and writes a fresh snapshot page to the system temp folder,
-// so the view always matches the Markdown on disk. Nothing is written to the workspace.
+// Opening it starts the live graph service (bin/engram-graph-live.mjs) for this folder, or reuses
+// the one already running, and opens its page. If the service cannot start, it writes a snapshot
+// page to the system temp folder instead. Either way the view matches the Markdown on disk, and
+// nothing is written to the workspace.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+export const LIVE_PORT = 47830;
+// What the live service answers. 2: a session in any project, and /context. 3: a folder with its
+// own Engram hook is not served, other projects are sent pages only, and the page has no left
+// panel. A running service that says anything else is from older code on disk and is replaced
+// when the graph is opened.
+export const LIVE_API = 3;
+const LIVE_START_MS = 8000;
 
 // Folders shown in the graph. raw/ holds originals and human-skills/ stays behind its own gate.
 export const PAGE_TYPES = ["concepts", "entities", "positions", "questions", "projects", "sources", "notes"];
@@ -60,7 +72,7 @@ export async function buildGraph(root) {
   };
 }
 
-async function listMarkdown(directory) {
+export async function listMarkdown(directory) {
   let entries;
   try {
     entries = await fs.readdir(directory, { withFileTypes: true });
@@ -96,7 +108,7 @@ function parsePage(wikiRoot, type, file, text) {
   };
 }
 
-function splitFrontmatter(text) {
+export function splitFrontmatter(text) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { data: {}, body: text };
 
@@ -118,12 +130,12 @@ function splitFrontmatter(text) {
   return { data, body: text.slice(match[0].length) };
 }
 
-function scalar(value) {
+export function scalar(value) {
   if (typeof value !== "string") return "";
   return unquote(value.trim());
 }
 
-function list(value) {
+export function list(value) {
   if (Array.isArray(value)) return value.map(unquote).filter(Boolean);
   if (typeof value !== "string" || !value.trim()) return [];
   const inline = value.trim().replace(/^\[|\]$/g, "");
@@ -135,7 +147,7 @@ function unquote(value) {
 }
 
 // First prose paragraph, preferring a Summary section, with link syntax flattened.
-function summarize(body) {
+export function summarize(body) {
   const section = body.match(/^##\s+(?:Summary|What's in this source)\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m)?.[1] ?? body;
   const paragraph = section
     .split(/\n\s*\n/)
@@ -153,7 +165,7 @@ function summarize(body) {
   return flat.length > 360 ? `${flat.slice(0, 357).trimEnd()}…` : flat;
 }
 
-function resolveLink(page, rawTarget, byPath, byName) {
+export function resolveLink(page, rawTarget, byPath, byName) {
   const target = rawTarget.split("|")[0].split("#")[0].trim().replace(/\.md$/, "");
   if (!target) return null;
 
@@ -165,7 +177,7 @@ function resolveLink(page, rawTarget, byPath, byName) {
   return byName.get(normalize(path.posix.basename(target))) ?? null;
 }
 
-function normalize(value) {
+export function normalize(value) {
   return (value ?? "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 }
 
@@ -174,8 +186,7 @@ function normalize(value) {
 export async function writeGraphPage(root) {
   const graph = await buildGraph(root);
   graph.workspace = path.basename(root);
-  const data = JSON.stringify(graph).replace(/</g, "\\u003c");
-  const html = GRAPH_PAGE.replace("/*GRAPH_DATA*/null", data);
+  const html = renderGraphPage(graph);
 
   const directory = path.join(os.tmpdir(), "engram-graph");
   await fs.mkdir(directory, { recursive: true });
@@ -185,13 +196,85 @@ export async function writeGraphPage(root) {
   return file;
 }
 
-export async function openGraph(root, { open = true } = {}) {
-  const file = await writeGraphPage(root);
-  if (open) openInBrowser(file);
-  return file;
+// The page with its data inlined. Live pages also follow the live service (bin/engram-graph-live.mjs).
+// Replacers are functions so `$` sequences in page text are never read as replacement patterns.
+export function renderGraphPage(graph, { live = false } = {}) {
+  const data = JSON.stringify(graph).replace(/</g, "\\u003c");
+  return GRAPH_PAGE.replace("/*GRAPH_DATA*/null", () => data).replace("/*LIVE*/false", () => (live ? "true" : "false"));
 }
 
-function openInBrowser(target) {
+// Opening Engram Graph: the live page when the service runs, otherwise today's snapshot.
+export async function openGraph(root, { open = true, port = LIVE_PORT } = {}) {
+  const url = await startLiveService(root, { port });
+  const target = url ?? (await writeGraphPage(root));
+  if (open) openInBrowser(target);
+  return target;
+}
+
+// Starts the live service for this folder in the background, or reuses the one already running,
+// and returns its address. One running for another Engram folder is replaced. Returns null when
+// the port is held by something else or the service does not come up.
+export async function startLiveService(root, { port = LIVE_PORT } = {}) {
+  const real = realpathSync(root);
+  const url = `http://127.0.0.1:${port}/`;
+  let running = await liveHealth(port);
+  if (running?.service === "engram-graph-live" && running.root === real && running.api === LIVE_API) return url;
+  if (running?.service === "engram-graph-live") {
+    await livePost(port, "/quit");
+    if (!(await waitFor(async () => (await liveHealth(port)) === null))) return null;
+  } else if (running) {
+    return null;
+  }
+  const service = path.join(path.dirname(fileURLToPath(import.meta.url)), "engram-graph-live.mjs");
+  const child = spawn(process.execPath, [service, real, "--port", String(port)], { cwd: real, detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+  const up = await waitFor(async () => {
+    running = await liveHealth(port);
+    return running?.service === "engram-graph-live" && running.root === real && running.api === LIVE_API;
+  });
+  return up ? url : null;
+}
+
+// What answers on the port: the service's health, `{}` for something else, null for nothing.
+function liveHealth(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: "127.0.0.1", port, path: "/health", headers: { host: `127.0.0.1:${port}` }, timeout: 1000 }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => (text += chunk));
+      res.on("end", () => {
+        try { resolve(JSON.parse(text) ?? {}); } catch { resolve({}); }
+      });
+    });
+    req.on("timeout", () => { req.destroy(); resolve({}); });
+    req.on("error", (error) => resolve(error.code === "ECONNREFUSED" ? null : {}));
+  });
+}
+
+function livePost(port, route, body = {}) {
+  return new Promise((resolve) => {
+    const data = JSON.stringify(body);
+    const req = http.request({ host: "127.0.0.1", port, method: "POST", path: route, headers: { host: `127.0.0.1:${port}`, "content-type": "application/json" }, timeout: 1000 }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode));
+    });
+    req.on("timeout", () => { req.destroy(); resolve(null); });
+    req.on("error", () => resolve(null));
+    req.end(data);
+  });
+}
+
+async function waitFor(check, ms = LIVE_START_MS) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+export function openInBrowser(target) {
   const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", "", target] : [target];
   const child = spawn(command, args, { stdio: "ignore", detached: true });
@@ -239,41 +322,15 @@ canvas.dragging { cursor: grabbing; }
 button { font: inherit; color: inherit; }
 em { font-family: "Instrument Serif", "New York", ui-serif, Georgia, serif; font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
 
-.rail { position: fixed; top: 0; left: 0; bottom: 0; width: 320px; padding: 28px 24px 24px; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 22px; scrollbar-width: none;
-  background: linear-gradient(90deg, var(--paper) 70%, transparent); }
-.rail::-webkit-scrollbar { display: none; }
+.status { position: fixed; top: 0; left: 0; max-width: min(560px, 100vw); padding: 16px 20px 10px 24px;
+  display: flex; flex-direction: column; gap: 6px; background: var(--halo); border-radius: 0 0 4px 0; pointer-events: none; }
 .eyebrow { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
 .eyebrow .live { width: 6px; height: 6px; border-radius: 50%; background: var(--projects); }
 .eyebrow .live.stale { background: var(--questions); }
-h1 { font-size: 46px; line-height: 0.95; letter-spacing: -0.045em; font-weight: 600; margin: 10px 0 0; }
-.lede { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
-.lede b { color: var(--ink); font-weight: 600; }
+.pasted { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-2); display: none; }
+.pasted.show { display: block; }
 .stale-note { font-size: 13px; color: var(--ink-2); border-left: 2px solid var(--questions); padding-left: 10px; display: none; }
 .stale-note.show { display: block; }
-
-.search .field { position: relative; }
-.search input::-webkit-search-cancel-button { -webkit-appearance: none; }
-.search input { width: 100%; padding: 10px 0 10px 26px; border: 0; border-bottom: 1px solid var(--rule); background: transparent;
-  font: inherit; font-size: 16px; color: var(--ink); outline: none; border-radius: 0; }
-.search input::placeholder { color: var(--ink-3); }
-.search input:focus { border-bottom-color: var(--ink); }
-.search svg { position: absolute; left: 0; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
-.results { list-style: none; margin: 6px 0 0; padding: 0; }
-.results:empty { display: none; }
-
-.section-label { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 4px; }
-.index { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-.index li { border-bottom: 1px solid var(--rule); }
-.index button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 48px 1fr auto; align-items: baseline;
-  padding: 7px 0; cursor: pointer; }
-.index .num { font-size: 24px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.index .name { font-size: 15px; }
-.index .swatch { width: 9px; height: 9px; border-radius: 50%; background: var(--c); align-self: center; }
-.index .off { color: var(--ink-3); }
-.index .off .swatch { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c); }
-.index button:hover .name { text-decoration: underline; text-underline-offset: 3px; }
-.index button:focus-visible, .list button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .list { list-style: none; margin: 0; padding: 0; }
 .list button { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 12px; align-items: baseline; padding: 5px 0; cursor: pointer; }
@@ -304,57 +361,71 @@ h1 { font-size: 46px; line-height: 0.95; letter-spacing: -0.045em; font-weight: 
 .zoom button { all: unset; width: 34px; height: 34px; display: grid; place-items: center; cursor: pointer; color: var(--ink-2); font-size: 18px; }
 .zoom button + button { border-top: 1px solid var(--rule); }
 .zoom button:hover { color: var(--ink); }
-body.panel-open .zoom, body.panel-open .hint { opacity: 0; pointer-events: none; }
+@media (min-width: 1100px) { body.panel-open .zoom, body.panel-open .hint { opacity: 0; pointer-events: none; } }
 
-.empty { position: fixed; inset: 0 0 0 320px; display: none; place-items: center; padding: 24px; }
+.empty { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; }
 .empty.show { display: grid; }
 .empty div { max-width: 34ch; }
 .empty p { font-size: 28px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 600; margin: 0 0 10px; }
 .empty span { color: var(--ink-2); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-@media (max-width: 760px) {
-  .rail { width: 100%; bottom: auto; max-height: 46vh; padding: 20px 16px 12px; background: var(--paper); border-bottom: 1px solid var(--rule); gap: 16px; }
-  h1 { font-size: 34px; }
-  .panel { top: auto; left: 16px; height: 62vh; width: auto; transform: translateY(calc(100% + 24px)); }
+/* The map fills the window. A page that is opened sits where it hides the least: over the right
+   edge when wide, in a column beside the map when compact (the app's side panel, about 800 wide),
+   and in a sheet under the map when narrow. */
+@media (max-width: 1099px) {
   .hint { display: none; }
-  .empty { inset: 46vh 0 0 0; }
+  .panel { transform: none; transition: none; display: none; background: var(--paper); border-radius: 0; border: 0; max-width: none; }
+  .panel.show { display: block; }
+  .panel h2 { font-size: 26px; margin: 12px 0 12px; padding-right: 56px; }
+}
+@media (min-width: 600px) and (max-width: 1099px) {
+  .panel { top: 0; right: 0; bottom: 0; width: 340px; border-left: 1px solid var(--rule); padding: 20px 20px 24px; }
+  body.panel-open .zoom { right: 356px; }
+}
+@media (max-width: 599px) {
+  .panel { top: max(38vh, 180px); left: 0; right: 0; bottom: 0; width: auto; border-top: 1px solid var(--rule); padding: 16px 16px 24px; }
+  body.lit .panel { top: max(58vh, 260px); }
+  .zoom { right: 12px; }
+  body.panel-open .zoom { bottom: auto; top: calc(max(38vh, 180px) - 118px); }
+  body.panel-open.lit .zoom { top: calc(max(58vh, 260px) - 118px); }
+}
+/* While a prompt lights the pages it will send (compact only): the map keeps the full width and
+   the selected page becomes a short card along the bottom. */
+@media (min-width: 600px) and (max-width: 1099px) {
+  body.prompting .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 132px; overflow: hidden;
+    border-left: 0; border-top: 1px solid var(--rule); padding: 14px 24px 16px; }
+  body.prompting .panel .close { top: 14px; right: 24px; }
+  body.prompting .panel h2 { font-size: 20px; margin: 6px 0 4px; padding-right: 72px; }
+  body.prompting .panel .summary { font-size: 14px; line-height: 1.45; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  body.prompting .panel .tags, body.prompting .panel .meta, body.prompting .panel h3, body.prompting .panel .list { display: none; }
+  body.prompting .zoom { right: 16px; bottom: calc(var(--card-h, 0px) + 16px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel { transition: none; }
 }
 </style>
 </head>
 <body>
 <canvas id="graph" aria-label="Map of pages and the links between them"></canvas>
 
-<aside class="rail">
-  <div>
-    <div class="eyebrow"><span class="live" id="live"></span><span id="freshness"></span></div>
-    <h1>What’s <em>in</em> your Engram</h1>
-  </div>
-  <p class="lede" id="lede"></p>
+<h1 class="sr-only">Engram Graph</h1>
+<div class="status" id="status">
+  <div class="eyebrow"><span class="live" id="live"></span><span id="freshness"></span></div>
+  <p class="pasted" id="pasted" aria-live="polite">Pages from your pasted text aren’t shown until you send it.</p>
   <p class="stale-note" id="stale">This map is a snapshot. Open <b>Engram Graph</b> again to see your latest pages.</p>
-  <div class="search">
-    <div class="field">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>
-      <input id="search" type="search" placeholder="Find a page or topic" autocomplete="off" aria-label="Find a page or topic">
-    </div>
-    <ul class="list results" id="results"></ul>
-  </div>
-  <div>
-    <p class="section-label">Show on the map</p>
-    <ul class="index" id="index"></ul>
-  </div>
-  <div id="top-wrap">
-    <p class="section-label">Most connected ideas</p>
-    <ul class="list" id="top"></ul>
-  </div>
-</aside>
+</div>
 
 <aside class="panel" id="panel" aria-live="polite"></aside>
 <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Show everything" style="font-size:13px">⤢</button></div>
 <div class="hint">Click a dot to read about it · drag to move · pinch or scroll to zoom</div>
 <div class="empty" id="empty"><div><p>Nothing here <em>yet</em>.</p><span>As you add sources and notes, they appear here as a map. Open Engram Graph again afterwards to see them.</span></div></div>
+<div class="sr-only" role="status" aria-live="polite" id="sr-status"></div>
 
 <script>
 const GRAPH = /*GRAPH_DATA*/null;
+// Live pages are served by bin/engram-graph-live.mjs and follow what the user is typing.
+const LIVE = /*LIVE*/false;
 const TYPES = {
   concepts:  { one: "Idea",           many: "Ideas" },
   entities:  { one: "Person or thing", many: "People & things" },
@@ -368,31 +439,55 @@ const ORDER = Object.keys(TYPES);
 const canvas = document.getElementById("graph");
 const ctx = canvas.getContext("2d");
 const panel = document.getElementById("panel");
-const searchBox = document.getElementById("search");
+const statusEl = document.getElementById("status");
 const rootStyle = getComputedStyle(document.documentElement);
 const css = (name) => rootStyle.getPropertyValue(name).trim();
 const color = Object.fromEntries(ORDER.map((t) => [t, css("--" + t)]));
 const glow = css("--glow") === "1";
 const fmt = new Intl.NumberFormat();
 
-let enabled = new Set(ORDER.filter((t) => t !== "notes"));
-try { const saved = JSON.parse(localStorage.getItem("engram-graph-types")); if (Array.isArray(saved)) enabled = new Set(saved); } catch {}
-
-const nodes = GRAPH.nodes.map((n, i) => {
-  const a = i * 2.399963, r = 14 * Math.sqrt(i + 1);
-  return { ...n, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, r: 3 + Math.sqrt(n.degree) * 1.7 };
-});
-const byId = new Map(nodes.map((n) => [n.id, n]));
-const links = GRAPH.links.map((l) => ({ source: byId.get(l.source), target: byId.get(l.target) }));
-const neighbors = new Map(nodes.map((n) => [n, new Set()]));
-for (const l of links) { neighbors.get(l.source).add(l.target); neighbors.get(l.target).add(l.source); }
-
-let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, query = "", alpha = 1, dpr = 1;
+let nodes = [], byId = new Map(), links = [], neighbors = new Map();
+let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, alpha = 1, dpr = 1;
 let dragNode = null, panning = null, moved = false, userMoved = false;
-const visible = (n) => enabled.has(n.type);
+// Pages Engram will send the AI with the prompt being typed (live mode). Empty when nothing is typed.
+let lit = new Set();
+// The concepts the user typed (their ids): labelled first, so their names are never the ones left out.
+let litTerms = new Set();
+// While lit, the view keeps every lit page in frame until the user moves the map.
+let litFit = false;
+const lighting = () => lit.size > 0;
+// Every page is on the map: there are no type switches.
+const visible = () => true;
 
-// ---------- rail ----------
+// Builds the map from graph data, keeping where existing dots already sit.
+function loadData(data) {
+  const previous = byId;
+  nodes = data.nodes.map((n, i) => {
+    const before = previous.get(n.id);
+    const a = i * 2.399963, r = 14 * Math.sqrt(i + 1);
+    const at = before ? { x: before.x, y: before.y } : { x: Math.cos(a) * r, y: Math.sin(a) * r };
+    return { ...n, ...at, vx: 0, vy: 0, r: 3 + Math.sqrt(n.degree) * 1.7 };
+  });
+  byId = new Map(nodes.map((n) => [n.id, n]));
+  links = data.links.map((l) => ({ source: byId.get(l.source), target: byId.get(l.target) })).filter((l) => l.source && l.target);
+  neighbors = new Map(nodes.map((n) => [n, new Set()]));
+  for (const l of links) { neighbors.get(l.source).add(l.target); neighbors.get(l.target).add(l.source); }
+  hover = null;
+  selected = selected ? byId.get(selected.id) ?? null : null;
+}
+loadData(GRAPH);
+
+// ---------- status ----------
+let connected = false;
 function renderFreshness() {
+  if (LIVE) {
+    document.getElementById("freshness").textContent = connected ? "Live" : "Not connected";
+    document.getElementById("live").classList.toggle("stale", !connected);
+    const note = document.getElementById("stale");
+    note.textContent = "Engram Graph lost its connection. Open it again to reconnect.";
+    note.classList.toggle("show", !connected);
+    return;
+  }
   const made = new Date(GRAPH.generated), mins = Math.round((Date.now() - made) / 60000);
   const time = made.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const label = mins < 1 ? "Updated just now" : mins < 60 ? "Updated " + mins + " min ago" : "Updated " + made.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + time;
@@ -402,34 +497,6 @@ function renderFreshness() {
   document.getElementById("stale").classList.toggle("show", stale);
 }
 
-function renderLede() {
-  const shown = nodes.filter(visible), set = new Set(shown);
-  const edges = links.filter((l) => set.has(l.source) && set.has(l.target)).length;
-  document.getElementById("lede").innerHTML = nodes.length
-    ? "<b>" + fmt.format(shown.length) + " pages</b> joined by <b>" + fmt.format(edges) + " links</b>. Bigger dots connect to more. Click any dot to read about it."
-    : "Your map will grow as you add to Engram.";
-}
-
-function renderIndex() {
-  const holder = document.getElementById("index");
-  holder.innerHTML = "";
-  for (const type of ORDER) {
-    const count = nodes.filter((n) => n.type === type).length;
-    if (!count) continue;
-    const li = document.createElement("li");
-    const on = enabled.has(type);
-    li.innerHTML = '<button class="' + (on ? "" : "off") + '" style="--c:' + color[type] + '" aria-pressed="' + on + '" title="' + (on ? "Hide " : "Show ") + TYPES[type].many.toLowerCase() + '">' +
-      '<span class="num">' + count + '</span><span class="name">' + TYPES[type].many + '</span><span class="swatch"></span></button>';
-    li.firstChild.onclick = () => {
-      on ? enabled.delete(type) : enabled.add(type);
-      try { localStorage.setItem("engram-graph-types", JSON.stringify([...enabled])); } catch {}
-      if (selected && !visible(selected)) select(null);
-      renderIndex(); renderLede(); alpha = Math.max(alpha, 0.4);
-    };
-    holder.appendChild(li);
-  }
-}
-
 function itemButton(n, extra) {
   return '<li><button data-id="' + esc(n.id) + '" style="--c:' + color[n.type] + '">' + (extra ?? "") +
     '<i class="dot"></i><span class="t">' + esc(n.title) + '</span><span class="n">' + n.degree + "</span></button></li>";
@@ -437,37 +504,8 @@ function itemButton(n, extra) {
 function wireList(el) {
   el.querySelectorAll("button[data-id]").forEach((b) => b.onclick = () => {
     const n = byId.get(b.dataset.id);
-    if (!visible(n)) { enabled.add(n.type); renderIndex(); renderLede(); }
     select(n); flyTo(n);
   });
-}
-
-function renderTop() {
-  const top = nodes.filter((n) => n.type === "concepts").sort((a, b) => b.degree - a.degree).slice(0, 8);
-  document.getElementById("top-wrap").style.display = top.length ? "" : "none";
-  const el = document.getElementById("top");
-  el.innerHTML = top.map((n, i) => itemButton(n, '<span class="rank">' + String(i + 1).padStart(2, "0") + "</span>")).join("");
-  wireList(el);
-}
-
-function renderResults() {
-  const el = document.getElementById("results");
-  if (!query) { el.innerHTML = ""; return; }
-  const found = nodes.filter((n) => matches(n)).sort((a, b) => b.degree - a.degree).slice(0, 8);
-  el.innerHTML = found.length ? found.map((n) => itemButton(n)).join("") : '<li style="color:var(--ink-3);font-size:14px;padding:6px 0">Nothing matches “' + esc(query) + "”.</li>";
-  wireList(el);
-}
-
-searchBox.addEventListener("input", () => { query = searchBox.value.trim().toLowerCase(); renderResults(); });
-searchBox.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") { searchBox.value = ""; query = ""; renderResults(); return; }
-  if (ev.key !== "Enter") return;
-  const first = document.querySelector("#results button");
-  if (first) first.click();
-});
-function matches(n) {
-  if (!query) return true;
-  return (n.title + " " + n.tags.join(" ")).toLowerCase().includes(query);
 }
 
 // ---------- physics ----------
@@ -502,21 +540,51 @@ function tick() {
 }
 
 // ---------- drawing ----------
-function railWidth() { return innerWidth > 760 ? 320 : 0; }
-function railHeight() { return innerWidth > 760 ? 0 : innerHeight * 0.46; }
-function screen(n) { return { x: innerWidth / 2 + view.x + n.x * view.k, y: innerHeight / 2 + view.y + n.y * view.k }; }
+// Layouts: wide (1100 and up) floats an opened page over the right edge; compact (600–1099, the
+// app's side panel) puts it in a 340 px column beside the map; stacked (under 600) puts it in a
+// sheet under a map band. With no page open the map has the whole window.
+function layout() { return innerWidth >= 1100 ? "wide" : innerWidth >= 600 ? "compact" : "stacked"; }
+function bandHeight() { return lighting() ? Math.max(innerHeight * 0.58, 260) : Math.max(innerHeight * 0.38, 180); }
+// While prompting in compact layout, the bottom card takes this much room.
+let chrome = { bottom: 0 };
+function prompting() { return layout() === "compact" && lighting(); }
+function measureChrome() {
+  if (!prompting()) { chrome = { bottom: 0 }; document.body.style.removeProperty("--card-h"); return; }
+  const bottom = panel.classList.contains("show") ? panel.offsetHeight : 0;
+  chrome = { bottom };
+  document.body.style.setProperty("--card-h", bottom + "px");
+}
+function mapRect() {
+  const mode = layout(), open = panel.classList.contains("show");
+  if (mode === "compact" && lighting()) return { x: 0, y: 0, w: innerWidth, h: innerHeight - chrome.bottom };
+  if (mode === "compact" && open) return { x: 0, y: 0, w: innerWidth - 340, h: innerHeight };
+  if (mode === "stacked" && open) return { x: 0, y: 0, w: innerWidth, h: bandHeight() };
+  return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+}
+// The part of the map free for names and for framing pages: below the status lines at the top
+// left, and clear of a page floating over the right edge.
+function openArea() {
+  const r = mapRect();
+  const top = Math.min(statusEl.offsetHeight, r.h / 3);
+  const right = layout() === "wide" && panel.classList.contains("show") ? 412 : 0;
+  return { x: r.x, y: r.y + top, w: r.w - right, h: r.h - top };
+}
+function originX() { const r = mapRect(); return r.x + r.w / 2; }
+function originY() { const r = mapRect(); return r.y + r.h / 2; }
+function screen(n) { return { x: originX() + view.x + n.x * view.k, y: originY() + view.y + n.y * view.k }; }
 
 function draw() {
   const w = innerWidth, h = innerHeight;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   ctx.save();
-  ctx.translate(w / 2 + view.x, h / 2 + view.y);
+  ctx.translate(originX() + view.x, originY() + view.y);
   ctx.scale(view.k, view.k);
 
   const anchor = hover || selected;
-  const focus = anchor ? new Set([anchor, ...neighbors.get(anchor)]) : null;
-  const searching = !!query;
+  const shining = lighting();
+  // While a prompt lights its sent pages, selection and search never change what is lit.
+  const focus = anchor && !shining ? new Set([anchor, ...neighbors.get(anchor)]) : null;
 
   ctx.lineWidth = 1 / view.k;
   ctx.strokeStyle = css("--edge");
@@ -526,20 +594,21 @@ function draw() {
     if (anchor && (l.source === anchor || l.target === anchor)) continue;
     ctx.moveTo(l.source.x, l.source.y); ctx.lineTo(l.target.x, l.target.y);
   }
-  ctx.globalAlpha = focus || searching ? 0.35 : 1;
+  ctx.globalAlpha = focus || shining ? 0.35 : 1;
   ctx.stroke();
   if (anchor) {
     ctx.globalAlpha = 1;
     ctx.strokeStyle = css("--edge-hi");
     ctx.lineWidth = 1.2 / view.k;
     ctx.beginPath();
-    for (const m of neighbors.get(anchor)) if (visible(m)) { ctx.moveTo(anchor.x, anchor.y); ctx.lineTo(m.x, m.y); }
+    // While a prompt lights its pages, only the links to lit pages: the rest are not sent.
+    for (const m of neighbors.get(anchor)) if (visible(m) && (!shining || lit.has(m.id))) { ctx.moveTo(anchor.x, anchor.y); ctx.lineTo(m.x, m.y); }
     ctx.stroke();
   }
 
   for (const n of nodes) {
     if (!visible(n)) continue;
-    const dim = (focus && !focus.has(n)) || (searching && !matches(n));
+    const dim = shining ? !lit.has(n.id) : focus && !focus.has(n);
     ctx.globalAlpha = dim ? 0.14 : 1;
     ctx.fillStyle = color[n.type];
     if (glow && !dim && n.type !== "sources") { ctx.shadowColor = color[n.type]; ctx.shadowBlur = (n === anchor ? 22 : 8) * Math.min(view.k, 1.5); }
@@ -551,44 +620,76 @@ function draw() {
     }
   }
   ctx.restore();
-  drawLabels(anchor, focus, searching);
+  drawLabels(anchor, focus, shining);
 }
 
-// Labels are drawn in screen space, most-connected first, skipping any that would overlap.
-function drawLabels(anchor, focus, searching) {
+// Labels are drawn in screen space, the selected page first, then most-connected. Each stays inside
+// the map, never over another label: it goes below its dot, or above, right or left, and is left
+// out only when none of those fit.
+function drawLabels(anchor, focus, shining) {
+  const r = openArea(), inset = 10;
+  const x0 = r.x + inset, y0 = r.y + inset, x1 = r.x + r.w - inset, y1 = r.y + r.h - inset;
   const placed = [];
   const candidates = nodes.filter((n) => {
     if (!visible(n)) return false;
+    if (shining) return lit.has(n.id) || n === anchor;
     if (focus) return focus.has(n);
-    if (searching) return matches(n);
     if (n.type === "sources" || n.type === "notes") return view.k > 2.2 && n.r * view.k > 6;
     return n.r * view.k > 5.5 || view.k > 1.4;
-  }).sort((a, b) => (b === anchor) - (a === anchor) || b.degree - a.degree);
+  }).sort((a, b) => (b === anchor) - (a === anchor) || litTerms.has(b.id) - litTerms.has(a.id) || b.degree - a.degree);
 
-  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  const max = { wide: 42, compact: 32, stacked: 26 }[layout()];
+  // The zoom buttons sit over the map: no label goes under them.
+  const zoomBox = document.querySelector(".zoom").getBoundingClientRect();
+  placed.push({ x: zoomBox.left - 6, y: zoomBox.top - 6, w: zoomBox.width + 12, h: zoomBox.height + 12 });
+  ctx.textAlign = "left"; ctx.textBaseline = "top";
   ctx.lineJoin = "round";
   const halo = css("--halo"), ink = css("--ink"), ink2 = css("--ink-2");
+  // Other labelled dots are obstacles too, so a name never sits on someone else's dot.
+  const dots = candidates.map((n) => { const p = screen(n), rr = n.r * view.k + 1; return { id: n.id, x: p.x - rr, y: p.y - rr, w: 2 * rr, h: 2 * rr }; });
+  const clear = (b, id) => !placed.some((o) => b.x < o.x + o.w + 4 && o.x < b.x + b.w + 4 && b.y < o.y + o.h + 2 && o.y < b.y + b.h + 2) &&
+    !dots.some((d) => d.id !== id && b.x < d.x + d.w && d.x < b.x + b.w && b.y < d.y + d.h && d.y < b.y + b.h);
   for (const n of candidates) {
     const p = screen(n);
-    if (p.x < -100 || p.x > innerWidth + 100 || p.y < -40 || p.y > innerHeight + 40) continue;
+    if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) continue;
     const big = n === anchor || n.degree >= 12;
     ctx.font = (big ? "600 13px " : "500 12px ") + '"Inter Tight","Helvetica Neue",-apple-system,system-ui,sans-serif';
-    const text = n.title.length > 42 ? n.title.slice(0, 40) + "…" : n.title;
-    const tw = ctx.measureText(text).width;
-    const y = p.y + n.r * view.k + 4;
-    const box = { x: p.x - tw / 2 - 3, y: y - 1, w: tw + 6, h: 16 };
-    if (n !== anchor && placed.some((b) => box.x < b.x + b.w && b.x < box.x + box.w && box.y < b.y + b.h && b.y < box.y + box.h)) continue;
+    const text = n.title.length > max ? n.title.slice(0, max - 2) + "…" : n.title;
+    const w = ctx.measureText(text).width, h = 15, rr = n.r * view.k;
+    // Eight places around the dot, then the same a step further out each time; a label set apart
+    // from its dot gets a hairline back to it.
+    const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+    let box = null, far = false;
+    for (let step = 0; step <= 6 && !box; step++) {
+      const gap = step * 14;
+      for (const [dx, dy] of dirs) {
+        const ox = dx * (rr + 4 + gap), oy = dy * (rr + 4 + gap);
+        const x = dx > 0 ? p.x + ox : dx < 0 ? p.x + ox - w : p.x - w / 2;
+        const y = dy > 0 ? p.y + oy : dy < 0 ? p.y + oy - h : p.y - h / 2;
+        const b = { x: Math.min(Math.max(x, x0), x1 - w), y, w, h };
+        if (b.y < y0 || b.y + h > y1 || b.x < x0 || b.x + w > x1) continue;
+        if (clear(b, n.id)) { box = b; far = step > 0; break; }
+      }
+    }
+    if (!box) continue;
     placed.push(box);
+    if (far) {
+      const tx = Math.min(Math.max(p.x, box.x), box.x + w), ty = Math.min(Math.max(p.y, box.y), box.y + h);
+      ctx.globalAlpha = 0.6; ctx.lineWidth = 1; ctx.strokeStyle = css("--edge-hi");
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(tx, ty); ctx.stroke();
+    }
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 4; ctx.strokeStyle = halo; ctx.strokeText(text, p.x, y);
-    ctx.fillStyle = n === anchor || big ? ink : ink2; ctx.fillText(text, p.x, y);
+    ctx.lineWidth = 4; ctx.strokeStyle = halo; ctx.strokeText(text, box.x, box.y);
+    ctx.fillStyle = n === anchor || big ? ink : ink2; ctx.fillText(text, box.x, box.y);
   }
   ctx.globalAlpha = 1;
 }
 
 function frame() {
   if (alpha > 0.003) tick();
-  if (!userMoved && alpha > 0.003) fit(false);
+  const settling = alpha > 0.003 && performance.now() > animUntil;
+  if (lighting() && litFit) { if (settling) fitLit(false); }
+  else if (!userMoved && settling) fit(false);
   draw();
   requestAnimationFrame(frame);
 }
@@ -603,18 +704,36 @@ function fit(animate) {
   if (!shown.length) return;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of shown) { minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x); minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y); }
-  const left = railWidth(), top = railHeight();
-  const availW = innerWidth - left - 48, availH = innerHeight - top - 64;
+  const area = mapRect(), left = 0;
+  const availW = area.w - left - 48, availH = area.h - 64;
   const k = Math.min(2.2, Math.max(0.12, Math.min(availW / (maxX - minX + 80), availH / (maxY - minY + 80))));
-  const cx = left + availW / 2 + 24 - innerWidth / 2, cy = top + availH / 2 + 24 - innerHeight / 2;
+  const cx = left + availW / 2 + 24 - area.w / 2, cy = availH / 2 + 24 - area.h / 2;
   const target = { k, x: cx - ((minX + maxX) / 2) * k, y: cy - ((minY + maxY) / 2) * k };
   animate ? animateView(target) : (view = target);
 }
 
-let anim = null;
+// Frames the lit pages (and the selected one) inside the map, leaving room for their labels.
+function fitLit(animate) {
+  const set = nodes.filter((n) => lit.has(n.id) || n === selected);
+  if (!set.length) return;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of set) { minX = Math.min(minX, n.x - n.r); maxX = Math.max(maxX, n.x + n.r); minY = Math.min(minY, n.y - n.r); maxY = Math.max(maxY, n.y + n.r); }
+  const area = mapRect(), open = openArea();
+  const padX = 96, padTop = 36, padBottom = 48;
+  const availW = Math.max(80, open.w - 2 * padX), availH = Math.max(60, open.h - padTop - padBottom);
+  const k = Math.min(2.4, Math.max(0.1, Math.min(availW / Math.max(maxX - minX, 1), availH / Math.max(maxY - minY, 1))));
+  const cx = open.x + open.w / 2 - (area.x + area.w / 2), cy = open.y + open.h / 2 - (area.y + area.h / 2) + (padTop - padBottom) / 2;
+  const target = { k, x: cx - ((minX + maxX) / 2) * k, y: cy - ((minY + maxY) / 2) * k };
+  animate ? animateView(target) : (view = target);
+}
+
+let anim = null, animUntil = 0;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 function animateView(target) {
-  const from = { ...view }, start = performance.now();
   cancelAnimationFrame(anim);
+  if (reducedMotion.matches) { view = { ...target }; return; }
+  animUntil = performance.now() + 460;
+  const from = { ...view }, start = performance.now();
   const step = (t) => {
     const p = Math.min(1, (t - start) / 450), e = 1 - Math.pow(1 - p, 3);
     view = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, k: from.k + (target.k - from.k) * e };
@@ -625,17 +744,17 @@ function animateView(target) {
 function flyTo(n) {
   userMoved = true;
   const k = Math.max(view.k, 1.3);
-  const panelW = panel.classList.contains("show") && innerWidth > 760 ? 400 : 0;
-  const cx = (railWidth() - panelW) / 2, cy = innerWidth > 760 ? 0 : -innerHeight * 0.2;
+  const panelW = panel.classList.contains("show") && layout() === "wide" ? 400 : 0;
+  const cx = -panelW / 2, cy = 0;
   animateView({ k, x: cx - n.x * k, y: cy - n.y * k });
 }
 function zoomBy(f) {
-  userMoved = true;
+  userMoved = true; litFit = false;
   animateView({ k: Math.min(6, Math.max(0.08, view.k * f)), x: view.x * f, y: view.y * f });
 }
 
 // ---------- input ----------
-function toWorld(ev) { return { x: (ev.clientX - innerWidth / 2 - view.x) / view.k, y: (ev.clientY - innerHeight / 2 - view.y) / view.k }; }
+function toWorld(ev) { return { x: (ev.clientX - originX() - view.x) / view.k, y: (ev.clientY - originY() - view.y) / view.k }; }
 function hit(ev) {
   const p = toWorld(ev);
   let best = null, bestD = Infinity;
@@ -655,7 +774,7 @@ canvas.addEventListener("pointerdown", (ev) => {
 });
 canvas.addEventListener("pointermove", (ev) => {
   if (dragNode) { const p = toWorld(ev); if (Math.hypot(p.x - dragNode.x, p.y - dragNode.y) > 2 / view.k) { moved = true; alpha = Math.max(alpha, 0.25); } if (moved) { dragNode.x = p.x; dragNode.y = p.y; } return; }
-  if (panning) { if (Math.hypot(ev.clientX - panning.sx, ev.clientY - panning.sy) > 3) { moved = true; userMoved = true; } view.x = ev.clientX - panning.x; view.y = ev.clientY - panning.y; return; }
+  if (panning) { if (Math.hypot(ev.clientX - panning.sx, ev.clientY - panning.sy) > 3) { moved = true; userMoved = true; litFit = false; } view.x = ev.clientX - panning.x; view.y = ev.clientY - panning.y; return; }
   hover = hit(ev);
   canvas.style.cursor = hover ? "pointer" : "grab";
 });
@@ -666,17 +785,23 @@ canvas.addEventListener("pointerup", (ev) => {
 });
 canvas.addEventListener("pointerleave", () => { hover = null; });
 canvas.addEventListener("wheel", (ev) => {
-  ev.preventDefault(); userMoved = true; cancelAnimationFrame(anim);
+  ev.preventDefault(); userMoved = true; litFit = false; cancelAnimationFrame(anim);
   const before = toWorld(ev);
   view.k = Math.min(6, Math.max(0.08, view.k * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015))));
-  view.x = ev.clientX - innerWidth / 2 - before.x * view.k;
-  view.y = ev.clientY - innerHeight / 2 - before.y * view.k;
+  view.x = ev.clientX - originX() - before.x * view.k;
+  view.y = ev.clientY - originY() - before.y * view.k;
 }, { passive: false });
 document.getElementById("zin").onclick = () => zoomBy(1.4);
 document.getElementById("zout").onclick = () => zoomBy(1 / 1.4);
-document.getElementById("zfit").onclick = () => fit(true);
+document.getElementById("zfit").onclick = () => (lighting() ? (litFit = true, fitLit(true)) : fit(true));
 addEventListener("keydown", (ev) => { if (ev.key === "Escape") select(null); });
-addEventListener("resize", () => { resize(); if (!userMoved) fit(false); });
+addEventListener("resize", () => { resize(); placePanel(); measureChrome(); if (lighting() && litFit) fitLit(false); else if (!userMoved) fit(false); });
+
+// The layout classes the styles place the opened page by.
+function placePanel() {
+  document.body.classList.toggle("prompting", prompting());
+  document.body.classList.toggle("lit", lighting());
+}
 
 // ---------- detail panel ----------
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -684,7 +809,7 @@ function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 function select(n) {
   selected = n;
   document.body.classList.toggle("panel-open", !!n);
-  if (!n) { panel.classList.remove("show"); return; }
+  if (!n) { panel.classList.remove("show"); measureChrome(); return; }
   const linked = [...neighbors.get(n)].sort((a, b) => b.degree - a.degree);
   const groups = ORDER.map((t) => [t, linked.filter((m) => m.type === t)]).filter(([, l]) => l.length);
   panel.style.setProperty("--c", color[n.type]);
@@ -701,12 +826,83 @@ function select(n) {
   wireList(panel);
   panel.classList.add("show");
   panel.scrollTop = 0;
+  measureChrome();
+}
+
+// ---------- live: follow the prompt ----------
+// The service sends the ids of the pages the context hook would add for the draft ("lit"), and
+// the concept under the text cursor ("select"). It never sends the draft itself.
+function setLit(ids, terms, pastes) {
+  litTerms = new Set(terms ?? []);
+  // A folded paste is read only on send: say so, since its pages cannot be lit.
+  document.getElementById("pasted").classList.toggle("show", (pastes ?? 0) > 0);
+  const next = new Set((ids ?? []).filter((id) => byId.has(id)));
+  const changed = next.size !== lit.size || [...next].some((id) => !lit.has(id));
+  lit = next;
+  placePanel();
+  measureChrome();
+  if (changed) {
+    if (lit.size) { litFit = true; fitLit(true); }
+    else { const following = litFit; litFit = false; if (following || !userMoved) fit(true); }
+  }
+  alpha = Math.max(alpha, 0.05);
+}
+
+let lastAnnounced = 0;
+// The page the prompt selected, so the prompt's deselect never closes one the person opened here.
+let promptPicked = null;
+function promptSelect(id) {
+  if (!id) {
+    if (promptPicked && selected === promptPicked) select(null);
+    promptPicked = null;
+    return;
+  }
+  const n = byId.get(id);
+  if (!n) return;
+  promptPicked = n;
+  // Do not let the panel's live region re-read the whole page for a selection made from the prompt.
+  panel.setAttribute("aria-live", "off");
+  select(n);
+  if (lighting()) { litFit = true; fitLit(true); } else flyTo(n);
+  setTimeout(() => panel.setAttribute("aria-live", "polite"), 50);
+  const now = Date.now();
+  if (now - lastAnnounced >= 2000) {
+    lastAnnounced = now;
+    document.getElementById("sr-status").textContent = "Showing " + n.title;
+  }
+}
+
+async function reloadGraph() {
+  try {
+    const response = await fetch("/graph.json", { cache: "no-store" });
+    if (!response.ok) return;
+    loadData(await response.json());
+    document.getElementById("empty").classList.toggle("show", nodes.length === 0);
+    if (selected) select(selected); else select(null);
+    alpha = Math.max(alpha, 0.3);
+  } catch {}
+}
+
+function connectLive() {
+  const events = new EventSource("/events");
+  events.addEventListener("open", () => { connected = true; renderFreshness(); });
+  // Not connected: nothing here reflects the prompt any more, so the lit pages go.
+  events.addEventListener("error", () => { connected = false; renderFreshness(); setLit([], [], 0); });
+  events.addEventListener("state", (ev) => {
+    const data = JSON.parse(ev.data);
+    setLit(data.lit, data.terms, data.pastes);
+    if (data.selected) promptSelect(data.selected);
+  });
+  events.addEventListener("lit", (ev) => { const data = JSON.parse(ev.data); setLit(data.ids, data.terms, data.pastes); });
+  events.addEventListener("select", (ev) => promptSelect(JSON.parse(ev.data).id));
+  events.addEventListener("graph", () => reloadGraph());
 }
 
 // ---------- start ----------
 resize();
+placePanel();
 renderFreshness(); setInterval(renderFreshness, 30000);
-renderLede(); renderIndex(); renderTop();
+if (LIVE) connectLive();
 document.getElementById("empty").classList.toggle("show", nodes.length === 0);
 for (let i = 0; i < 250; i++) tick();
 fit(false);
@@ -717,9 +913,18 @@ requestAnimationFrame(frame);
 </body>
 </html>`;
 
-// Run directly by the Engram Graph launcher: node engram-graph.mjs <workspace>
+// Run directly by the Engram Graph launcher: node engram-graph.mjs <workspace> [--port N] [--no-open]
+// It returns once the page is open; the live service keeps running on its own.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = path.resolve(process.argv[2] ?? ".");
-  const file = await openGraph(root, { open: !process.argv.includes("--no-open") });
-  console.log(file);
+  const args = process.argv.slice(2);
+  const portAt = args.indexOf("--port");
+  const port = portAt >= 0 ? Number(args[portAt + 1]) : LIVE_PORT;
+  const root = path.resolve(args.find((value, i) => !value.startsWith("--") && (portAt < 0 || i !== portAt + 1)) ?? ".");
+  openGraph(root, { open: !args.includes("--no-open"), port }).then(
+    (target) => console.log(target),
+    (error) => {
+      console.error(`engram graph: ${String(error?.message ?? error).split("\n")[0]}`);
+      process.exitCode = 1;
+    },
+  );
 }
