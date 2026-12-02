@@ -1,10 +1,20 @@
 # Engram
 
-**Your mind, 10x. An AI memory that connects everything you have ever learned to what you are thinking about now.**
+**A medium for mutual understanding between a person and their agents. It starts with the concepts they share.**
 
-If your job runs on knowledge, you read, meet, and think far more than one head can hold. The paper you read three years ago may be exactly what today's idea needs, but you will not remember it. Engram remembers it for you and makes the connection.
+Today AI holds the understanding of a person, and the person cannot see it or tell what is wrong with it, so all they do is hit accept. In Engram, both sides look at the same page: when you say a word, your words are on it and your agent's explanation sits beside them. The understanding sits in plain files on your own computer, outside any AI product. It moves with you, and you decide what to share.
 
-![Engram as a memory upgrade for a human working with AI](assets/engram-overview.png)
+Engram is early stage and open source. The thinking behind it: [A Medium for Mutual Understanding](https://x.com/10xDayDreamer/status/2128015027890524604).
+
+## How it works
+
+- **An agent reads from the concept down.** When you name a concept in a prompt, Engram hands the agent what sits beneath it: what you think today, then your most recent words on the subject, then the sources. Each piece says whose words it is and why it was chosen. In Claude Code this happens on every prompt, through a hook Engram sets up.
+- **An agent asks when a term is not yet a shared concept.** If you use a term Engram does not have, the agent asks whether it is a new idea of yours or another name for one you already share.
+- **An agent writes only what is its to write.** It keeps the neutral explanation of a concept and the factual record of a source. It does not write your judgment. A view it suggests is marked as unconfirmed, and it becomes yours only when you confirm it.
+- **Views are dated, and earlier views are kept.** When you change your mind, the new view goes on top and the earlier one stays below it.
+- **Every judgment stays linked to its grounds.** A view links to the sources and words beneath it, so you can follow it back to where it came from.
+
+Adding material takes one sentence: *"Digest this."* Your agent keeps the original, writes a short page about it, links it to what you already have, and asks what stood out to you.
 
 ## Old knowledge, new ideas
 
@@ -12,16 +22,7 @@ If your job runs on knowledge, you read, meet, and think far more than one head 
 
 *A sample Engram. Priya, a product lead, is shaping a new idea: onboarding that adapts to how confident people feel. Engram connected it to a paper she saved in 2021, a conference talk from 2022, a customer interview from 2024, and a note she wrote last week. She had long forgotten most of them.*
 
-Every dot is a page your AI wrote and keeps up to date. Every line is a connection it found. Click any dot to see everything that feeds into it.
-
-## How it works
-
-1. **Capture as you go.** Papers, articles, talks, meetings, customer interviews, your own notes. One sentence is enough: *"Digest this."* Your AI keeps the original and writes a short page about it.
-2. **Engram connects it to everything you already have.** Each new thing is linked to the ideas, people, open questions, and projects already in your Engram, no matter how long ago you saved them.
-3. **Your past shows up when you need it.** Working on something new? Ask *"What do I already know that relates to this?"* Your AI answers from your own Engram and shows where each piece came from: the 2021 paper, the customer quote, last week's note.
-4. **See your thinking.** Open **Engram Graph** to see how it all connects, and which ideas keep coming back.
-
-The more you add, the more it can connect. Every new source makes your old ones more useful.
+Every dot is a page in your Engram. Every line is a link between pages. Open **Engram Graph** and click any dot to see everything that feeds into it.
 
 ## What Engram keeps
 

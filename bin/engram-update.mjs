@@ -19,6 +19,10 @@ const CHECK_EVERY_MS = 20 * 60 * 60 * 1000;
 const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 const APP_SOURCE = "schema/apps/Engram Graph.app";
 const APP_TARGET = "Engram Graph.app";
+// Claude Code reads a folder's settings and slash commands from .claude/; the package ships them
+// under schema/claude/ and a workspace gets them in both places.
+export const CLAUDE_SOURCE = "schema/claude";
+export const CLAUDE_TARGET = ".claude";
 
 // Every structure file the package ships, keyed by where it lives in a workspace.
 export function structureFiles(packageRoot) {
@@ -35,6 +39,7 @@ export function structureFiles(packageRoot) {
   if (process.platform === "darwin") {
     for (const rel of walk(packageRoot, APP_SOURCE)) files.set(APP_TARGET + rel.slice(APP_SOURCE.length), path.join(packageRoot, rel));
   }
+  for (const rel of walk(packageRoot, CLAUDE_SOURCE)) files.set(CLAUDE_TARGET + rel.slice(CLAUDE_SOURCE.length), path.join(packageRoot, rel));
   return files;
 }
 

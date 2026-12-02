@@ -28,8 +28,8 @@ Keep diagnosis, design decisions, and final review with the main agent.
 - Use one wiki at launch: `wiki/main/`, with one root `AGENTS.md`.
 - Before any file write, classify it: reusable structure or private knowledge.
   Knowledge may be tracked only in private mode; never export it publicly.
-- `wiki/` writes are allowlist-only. `raw/` receives originals through ingest or clean; `sources/` is
-  written by ingest; `notes/` only files the user authored; agents never create, expand, or backlink notes on their own initiative; `human-skills/`
+- `wiki/` writes are allowlist-only. `raw/` receives originals through ingest, clean or keep; `sources/` is
+  written by ingest or keep; `notes/` only files the user authored; agents never create, expand, or backlink notes on their own initiative; `human-skills/`
   only follows the human-skill workflow; concepts, entities, positions,
   questions, and projects require their documented thresholds and workflows.
   Content without an authorized path is denied.
@@ -48,9 +48,10 @@ Keep diagnosis, design decisions, and final review with the main agent.
 
 The source-page contract is fixed: `## My take`, `## What's in this source`,
 `## Source`, with optional `## Related pages` and `## Source notes`; no other
-level-two headings. A user's take and note body preserve the user's ideas and
-meaning. Silent edits may fix grammar and readability; they may not add
-reasoning, caveats, or interpretation. If meaning is unclear, ask.
+level-two headings. A user's take and note body keep the user's words, tone
+and meaning. Silent edits are a proofread only: spelling, grammar and
+punctuation. No rewording, softening or added reasoning. If meaning is
+unclear, ask.
 
 ## Routing
 

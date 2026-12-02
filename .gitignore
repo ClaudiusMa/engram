@@ -13,6 +13,8 @@
 # Public README illustration.
 !/assets/
 /assets/*
+# Deleted 2026-12-01. Keep this line until the public repo no longer has the file,
+# so the export can remove it there; then delete the line.
 !/assets/engram-overview.png
 !/assets/engram-graph-demo.png
 

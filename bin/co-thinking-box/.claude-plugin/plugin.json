@@ -1,0 +1,24 @@
+{
+  "name": "co-thinking-box",
+  "version": "0.1.0",
+  "description": "Keep a passage from a conversation with an AI in Engram, as a source, with why you keep it if you want: select it, right-click Keep in Engram\u2026, then Keep or Cancel.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "engramPath": {
+      "type": "string",
+      "title": "Engram folder",
+      "description": "The Engram folder kept passages are written to.",
+      "default": "~/Documents/Engram"
+    },
+    "engramBranch": {
+      "type": "string",
+      "title": "Engram branch",
+      "description": "The branch kept passages are committed to. A keep is refused while the Engram folder is on another branch or in the middle of a merge.",
+      "default": "main"
+    }
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Engram"
+  }
+}

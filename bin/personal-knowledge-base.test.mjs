@@ -194,7 +194,8 @@ test("protected routing contracts stay aligned across routed instructions", asyn
   const read = (name) => fs.readFile(path.join(repoRoot, name), "utf8");
   const agents = await read("AGENTS.md");
   const flat = agents.replace(/\s+/g, " ");
-  assert.ok(flat.trim().split(/\s+/).length <= 930, "root instructions must stay within 930 words");
+  const own = agents.replace(/(?:<!-- private[:]start -->\s*)?<!-- [a-z]+-[a-z]+:start[\s\S]*?<!-- [a-z]+-[a-z]+:end -->(?:\s*<!-- private[:]end -->)?/g, " ");
+  assert.ok(own.trim().split(/\s+/).length <= 930, "root instructions outside managed blocks must stay within 930 words");
   assert.match(flat, /load only the selected workflow/);
   assert.match(flat, /do not read every linked workflow/);
   assert.match(flat, /explicitly ask for the user’s consent, and wait for confirmation before editing/);

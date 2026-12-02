@@ -1,0 +1,5 @@
+{
+  "name": "engram-context-box",
+  "version": "0.1.0",
+  "description": "Underlines the concept words Engram's context command finds in your prompt, and shows in Engram Graph the concept under your cursor and the pages Engram will send. Adds nothing to the prompt."
+}

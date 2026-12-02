@@ -1,0 +1,12 @@
+{
+  "name": "engram",
+  "owner": {
+    "name": "Engram"
+  },
+  "plugins": [
+    {
+      "name": "co-thinking-box",
+      "source": "./"
+    }
+  ]
+}

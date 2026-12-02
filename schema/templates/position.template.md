@@ -3,6 +3,7 @@ type: position
 title:
 created:
 updated:
+current_since:
 status: active
 tags: []
 aliases: []
@@ -24,4 +25,4 @@ source_count: 0
 
 ## Open questions
 
-## Revision history
+## Thread

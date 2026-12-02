@@ -8,7 +8,11 @@ Read [shared page rules](page-rules.md) before writing. For an ASR source, follo
 
 Digest requests use this workflow end-to-end. Create or update the source annotation rather than creating a note or an automatic companion artifact. For a website, retain an original capture or a clearly labeled live-source pointer in `raw/`; never present a URL pointer as a captured copy. If the source was already ingested, update its existing annotation instead of duplicating it.
 
+A keep is a passage the user keeps from a conversation with the keep box (`bin/co-thinking-box/`). The box files it as a source at once: the passage word for word, with the user's why exactly as typed, in `raw/`, and a source page in `sources/` whose `## My take` is that why, proofread under the take-protection rule, under a day heading (`### YYYY-MM-DD`), or `_None yet._` when they gave none. That take is the user's own and confirmed; never hold it as a proposed take. Treat the page like any other source page.
+
 When the user signals new material for ingestion, check `wiki/main/raw/` for pending files before ingesting. Any file there that is not referenced by an existing source page's `file:` frontmatter is pending. If the user has not identified a file, surface the pending list and ask which one to process; if only one is pending, begin with that file and confirm what you're doing.
+
+At the same point, list source pages holding a proposed take awaiting confirmation (`grep -l "Proposed take (unconfirmed" wiki/main/sources/`), oldest first, at most five, one line each, and ask the user to confirm, correct, or drop each. Do not wait on the answer to begin the new source.
 
 1. Read `wiki/main/index.md` first.
 2. Read related pages suggested by the index.
@@ -20,8 +24,11 @@ When the user signals new material for ingestion, check `wiki/main/raw/` for pen
    - Add a `## Source` section with `![[../raw/<filename>]]` so the original is embedded/linked from the source page.
    - Populate `## What's in this source` with factual bullets only (sections covered, entities mentioned, scope, format).
    - Do not embed the file's content. Do not delete the file.
-7. **Discuss the source with the user before capturing `My take`.** After the source page is written, ask 1–3 specific, open questions drawn from the source — what stood out, what to push back on, what feels useful, where it overlaps with the user's existing thinking. Don't ask for a monolithic "take" upfront. Let the conversation move; follow up where the user shows interest. When the user articulates a view, mirror it back as a proposed `My take` ("so your take is X — should I write that down?") and only write on confirmation. Capture in the user's voice — fix typos/grammar and lightly rephrase for readability, but never add ideas or change meaning (per the take-protection rule in Core Rules). If the user has no view or wants to skip, leave `_None yet._`. **The discussion is the point; the take is a byproduct.**
+7. **Discuss the source with the user before capturing `My take`.** After the source page is written, ask 1–3 specific, open questions drawn from the source — what stood out, what to push back on, what feels useful, where it overlaps with the user's existing thinking. Don't ask for a monolithic "take" upfront. Let the conversation move; follow up where the user shows interest. When the user articulates a view, mirror it back as a proposed `My take` ("so your take is X — should I write that down?"). In the same turn, hold the proposal on the source page as one bullet in `## Source notes` (add the heading if missing):
+   `- **Proposed take (unconfirmed, YYYY-MM-DD):** <proposed wording> — user's words: "<what the user said, quoted>"`
+   `## My take` receives only confirmed wording. On confirmation, write it under a dated heading in `## My take` and delete the bullet. If the user corrects the wording, update the bullet. If they reject it or skip, delete the bullet and keep `_None yet._`. A proposed take is not the user's view: never cite, promote, or index it as one. Capture in the user's voice — a proofread only (spelling, grammar and punctuation), but never add ideas or change meaning (per the take-protection rule in Core Rules). If the user has no view or wants to skip, leave `_None yet._`. **The discussion is the point; the take is a byproduct.**
 8. Update relevant entity, concept, position, question, and project pages.
+   If the user's take, or the user's own work being ingested, states a view on ground an existing position covers, hold a proposed stance on that position in the same turn (page rules, Position Pages) and ask the user to confirm it. When unsure whether it is the same ground, hold it anyway and ask; the user decides. Never change a position's current view without confirmation.
 9. Promote a take only if it has grown beyond one source.
 10. Update `index.md`.
 11. Append `log.md`.

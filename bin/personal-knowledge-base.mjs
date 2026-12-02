@@ -15,7 +15,9 @@ const usage = `engram
 Usage:
   engram init <target-dir>
   engram graph [workspace-dir] [--no-open]
+  engram context "<prompt>" [--hook] [--json] [--strict] [--topic "<name>"] [--session [--cursor]]
   engram update <workspace-dir>
+  engram addons [workspace-dir]
   engram <target-dir>
   engram sharing <prepare|serve|import> [options]
 
@@ -37,6 +39,12 @@ if (args[0] === "graph") {
   const options = args.slice(1);
   const workspace = options.find((value) => !value.startsWith("--")) ?? ".";
   console.log(await openGraph(path.resolve(expandHome(workspace)), { open: !options.includes("--no-open") }));
+} else if (args[0] === "context") {
+  const { runCli } = await import("./engram-context.mjs");
+  try {
+    const out = runCli(args.slice(1), packageRoot);
+    if (out) console.log(out);
+  } catch (error) { console.error(`engram context: ${String(error?.message ?? error).split("\n")[0]}`); }
 } else if (args[0] === "sharing") {
   const { runSharing } = await import("./engram-sharing.mjs");
   try { await runSharing(args.slice(1)); }
@@ -47,12 +55,22 @@ if (args[0] === "graph") {
   const commitIndex = options.indexOf("--commit");
   const commit = commitIndex === -1 ? null : options[commitIndex + 1];
   const workspace = options.find((value, index) => !value.startsWith("--") && options[index - 1] !== "--commit") ?? ".";
-  console.log(describeReport(applyUpdate(packageRoot, path.resolve(expandHome(workspace)), commit)));
+  const root = path.resolve(expandHome(workspace));
+  console.log(describeReport(applyUpdate(packageRoot, root, commit)));
+  console.log(await turnOnAddons(root));
+} else if (args[0] === "addons") {
+  console.log(await turnOnAddons(path.resolve(expandHome(args[1] ?? "."))));
 } else {
   const targetArg = resolveTargetArg(args);
   const targetDir = path.resolve(expandHome(targetArg));
 
   await initializeVault(targetDir);
+}
+
+// Engram's Claude Code add-ons are on once Engram is set up: nobody runs an install step.
+async function turnOnAddons(root) {
+  const { enableAddons, describeAddons } = await import("./engram-addons.mjs");
+  return describeAddons(enableAddons(root));
 }
 
 function resolveTargetArg(inputArgs) {
@@ -102,6 +120,8 @@ async function initializeVault(destination) {
       skipped,
     );
   }
+  // Claude Code's settings for this folder (the context hook) and the /graph command.
+  await copyTreeIfMissing(path.join(packageRoot, "schema", "claude"), path.join(destination, ".claude"), created, skipped);
 
   const wikiRoot = path.join(destination, "wiki", "main");
   for (const subdir of ["raw", "sources", "notes", "human-skills", "entities", "concepts", "positions", "questions", "projects"]) {
@@ -137,6 +157,8 @@ async function initializeVault(destination) {
   console.log(`Initialized Engram at ${destination}`);
   printList("Created", created);
   printList("Skipped existing", skipped);
+  console.log("");
+  console.log(await turnOnAddons(destination));
   console.log("");
   console.log("Next steps:");
   console.log("  1. On a Mac, double-click Engram Graph to see a map of your wiki. Elsewhere, run npm run graph.");

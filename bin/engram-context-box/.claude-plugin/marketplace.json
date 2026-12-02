@@ -1,0 +1,6 @@
+{
+  "name": "engram-context",
+  "description": "Engram's prompt-box highlights for Claude Code.",
+  "owner": { "name": "Engram" },
+  "plugins": [ { "name": "engram-context-box", "source": "./" } ]
+}

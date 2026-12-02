@@ -50,10 +50,11 @@ async function demoSelection(stateDir) {
   return preparePackage({ version: 1, title: 'Project Checkpoints', sender: 'Demo sender', author: 'Synthetic fixture', previewReviewed: true, preview: 'A synthetic project team uses a checkpoint after each experiment to keep its question, observation, decision, and next check together. Each decision names its evidence and the uncertainty that remains.', senderThoughts: 'I would like to try this format at our next checkpoint. This is a synthetic sender thought.', files: [{ path: 'Project Checkpoints.txt' }] }, root);
 }
 // The file is for sending, so it lands where the person can see it: the Desktop when there is one.
+// lstat, not stat: export refuses symbolic links, so a linked Desktop keeps the private export folder.
 export function defaultExportPath(title, stateDir, home = os.homedir()) {
   const desktop = path.join(home, 'Desktop');
   let directory = stateDir ? path.join(stateDir, 'export') : desktop;
-  try { if (fsSync.statSync(desktop).isDirectory()) directory = desktop; } catch { /* no Desktop: keep the private export folder */ }
+  try { if (fsSync.lstatSync(desktop).isDirectory()) directory = desktop; } catch { /* no Desktop: keep the private export folder */ }
   return path.join(directory, exportFilename(title));
 }
 export async function runSharing(args = process.argv.slice(2)) {
