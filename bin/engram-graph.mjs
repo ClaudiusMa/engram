@@ -282,9 +282,8 @@ export function openInBrowser(target) {
   child.unref();
 }
 
-// Visual references (Visor): eagle:MSP0HIXKVFTMG and eagle:MSP0HM65ISMNY for the tight
-// editorial sans, italic accent and hairline grid; eagle:MOHNBFTTVSQAL for the big-number
-// index and single hot accent; eagle:MKC5Z877TOWXV for dark mode as light on black.
+// Visual direction: a tight editorial sans, an italic accent and a hairline grid; a
+// big-number index and a single hot accent; dark mode as light on black.
 const GRAPH_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>

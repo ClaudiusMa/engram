@@ -20,8 +20,8 @@ Filename conventions:
 
 Examples:
 
-- `wiki/main/sources/AI Design Principles Audit.md`
-- `wiki/main/raw/AI Design Principles Audit.pdf`
+- `wiki/main/sources/Quiet Maps Field Study.md`
+- `wiki/main/raw/Quiet Maps Field Study.pdf`
 - `wiki/main/concepts/ai-agents.md`
 - `wiki/main/positions/agents-are-workflow-tools-not-coworkers.md`
 - `wiki/main/questions/what-makes-a-note-worth-promoting.md`
@@ -118,11 +118,11 @@ Before every commit or status report:
 
 ## Page creation thresholds
 
-**Page creation thresholds** (apply when deciding what to create during steps 4 and 8 — do not ask the user, apply the rule):
+**Page creation thresholds** (apply when deciding what to create during steps 4, 5 and 8 — do not ask the user, apply the rule):
 
 - **Entity page** — create when (a) the entity already appears in another source or wiki page, or (b) the source treats it as a primary subject (named in the title, repeatedly cited, or central to the source's framing). For one-off mentions, link inline if a page already exists; otherwise reference as plain text and let it promote later if it recurs.
 - **People are never entity-paged.** Always mention people inline as plain text rather than wikilinking their names. Reasons: first names collide; person pages are directory metadata, not knowledge; the wiki's focus is concepts, sources, and decisions — not a people directory. Exception: only if a person IS the primary subject of a substantial source (a biography, a memoir), discuss with the user before creating.
-- **Concept page** — create when the source explicitly defines it as a domain category (e.g., a named capability area in a competitive audit, a labeled framework, a term the source itself introduces) or when the concept already appears in another source or wiki page, or when the user confirms a new term under the New-term check. Otherwise mention inline without a stub. A named term the user's own work introduces always qualifies, even when no other page uses it yet.
+- **Concept page** — create when the source explicitly defines it as a domain category (e.g., a named capability area in a competitive audit, a labeled framework, a term the source itself introduces) or when the concept already appears in another source or wiki page, or when the user confirms a new term under the New-term check. Otherwise mention inline without a stub. A named term the user's own work introduces always qualifies, even when no other page uses it yet. A term, framework or idea that a source itself names and explains qualifies on that one source; no second source is needed. At ingest, create at most three such pages per source and hold the rest as candidate concepts in the source's `## Source notes` (Ingest Workflow, step 5), so a noticed concept is never dropped into the log alone.
 - **Position page** — create only when the user's `My take` expresses a reusable claim that's likely to apply across multiple sources. Do not pre-emptively create from a source's own claims.
 - **Question page** — create only for the user's own tracked uncertainties. Never create from a source's sub-questions.
 - **Project page** — never auto-created. Create one only on the user's explicit request to connect an external project (see the Connect Project Workflow). A passing mention of an outside repo stays plain text or an inline link, not a project page.
